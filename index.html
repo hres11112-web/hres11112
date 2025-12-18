@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>動物跑酷大冒險</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #0f172a;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: manipulation;
+        }
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        canvas {
+            display: block;
+            box-shadow: 0 0 50px rgba(0, 0, 0, 0.5);
+            max-width: 100%;
+            max-height: 100%;
+            background: linear-gradient(to bottom, #1e293b, #0f172a);
+        }
+        .ui-overlay {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            pointer-events: none;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+        #start-screen, #game-over-screen {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            background: rgba(15, 23, 42, 0.95);
+            padding: 2.5rem;
+            border-radius: 1.5rem;
+            border: 3px solid #fbbf24;
+            color: white;
+            min-width: 320px;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5);
+        }
+        .btn {
+            background: #fbbf24;
+            color: #451a03;
+            padding: 12px 30px;
+            border-radius: 9999px;
+            font-weight: 800;
+            font-size: 1.25rem;
+            cursor: pointer;
+            margin-top: 20px;
+            display: inline-block;
+            transition: all 0.2s;
+            pointer-events: auto;
+            border: none;
+        }
+        .btn:hover {
+            background: #fcd34d;
+            transform: scale(1.1);
+        }
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    
+    <div class="ui-overlay">
+        <div class="text-3xl font-black text-yellow-400">得分: <span id="score">0</span></div>
+        <div class="text-sm opacity-80 mt-1">最高紀錄: <span id="highScore">0</span></div>
+    </div>
+
+    <!-- 開始畫面 -->
+    <div id="start-screen">
+        <h1 class="text-4xl font-black mb-4 text-yellow-400">急速動物跑酷</h1>
+        <p class="mb-4 text-lg">速度已加快！挑戰你的反射神經！</p>
+        <div class="bg-slate-800 p-4 rounded-lg text-sm mb-6 leading-relaxed">
+            <span class="text-yellow-300 font-bold">每個障礙物 +10 分</span><br>
+            電腦：空白鍵 / 上鍵 (可二段跳)<br>
+            手機：點擊螢幕
+        </div>
+        <div class="btn" onclick="startGame()">開始衝刺</div>
+    </div>
+
+    <!-- 結束畫面 -->
+    <div id="game-over-screen" class="hidden">
+        <h2 class="text-4xl font-black mb-2 text-red-500">太快了！沒躲過</h2>
+        <div class="text-2xl mb-6">最終得分: <span id="finalScore" class="text-yellow-400">0</span></div>
+        <div class="btn" onclick="startGame()">不服輸，再來！</div>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreElement = document.getElementById('score');
+    const highScoreElement = document.getElementById('highScore');
+    const finalScoreElement = document.getElementById('finalScore');
+    const startScreen = document.getElementById('start-screen');
+    const gameOverScreen = document.getElementById('game-over-screen');
+
+    // 遊戲常數 (速度調快版)
+    const GRAVITY = 0.65;
+    const JUMP_FORCE = -13;
+    const INITIAL_SPEED = 7.5; // 初始速度從 5 提升到 7.5
+    const SPEED_INCREMENT = 0.002; // 速度增加幅度從 0.0015 提升到 0.002
+
+    // 遊戲狀態
+    let gameState = 'START';
+    let score = 0;
+    let highScore = localStorage.getItem('animalRunnerHighScore') || 0;
+    highScoreElement.innerText = highScore;
+
+    let gameSpeed = INITIAL_SPEED;
+    let particles = [];
+    let obstacles = [];
+    let animationId;
+    let frameCount = 0;
+
+    const animalTypes = [
+        { name: '貓咪', color: '#fb923c', earColor: '#f97316' },
+        { name: '狗狗', color: '#a8a29e', earColor: '#78716c' },
+        { name: '兔子', color: '#f8fafc', earColor: '#fecdd3' },
+        { name: '熊貓', color: '#ffffff', earColor: '#000000' }
+    ];
+
+    const player = {
+        x: 100,
+        y: 0,
+        width: 50,
+        height: 50,
+        vy: 0,
+        jumpCount: 0,
+        maxJumps: 2,
+        currentAnimal: animalTypes[0]
+    };
+
+    function resize() {
+        canvas.width = window.innerWidth > 1000 ? 1000 : window.innerWidth;
+        canvas.height = 450;
+        player.y = canvas.height - player.height - 60;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function drawAnimal(ctx, x, y, width, height, animal) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.fillStyle = animal.color;
+        const r = 12;
+        ctx.beginPath();
+        ctx.roundRect(0, 0, width, height, r);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.1)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = animal.earColor || animal.color;
+        if (animal.name === '貓咪') {
+            ctx.beginPath(); ctx.moveTo(5, 0); ctx.lineTo(15, -10); ctx.lineTo(20, 0); ctx.fill();
+            ctx.beginPath(); ctx.moveTo(width-5, 0); ctx.lineTo(width-15, -10); ctx.lineTo(width-20, 0); ctx.fill();
+        } else if (animal.name === '狗狗') {
+            ctx.beginPath(); ctx.ellipse(5, 10, 8, 15, Math.PI/6, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.ellipse(width-5, 10, 8, 15, -Math.PI/6, 0, Math.PI*2); ctx.fill();
+        } else if (animal.name === '兔子') {
+            ctx.beginPath(); ctx.roundRect(8, -25, 12, 30, 6); ctx.fill();
+            ctx.beginPath(); ctx.roundRect(width-20, -25, 12, 30, 6); ctx.fill();
+        } else if (animal.name === '熊貓') {
+            ctx.fillStyle = '#000000';
+            ctx.beginPath(); ctx.arc(8, 5, 10, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.arc(width-8, 5, 10, 0, Math.PI*2); ctx.fill();
+        }
+
+        ctx.fillStyle = '#000000';
+        if (animal.name === '熊貓') {
+            ctx.beginPath(); ctx.ellipse(15, 22, 7, 9, 0, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.ellipse(width-15, 22, 7, 9, 0, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = 'white';
+        }
+        ctx.beginPath(); ctx.arc(15, 22, 3, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.arc(width-15, 22, 3, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = 'rgba(0,0,0,0.05)';
+        ctx.beginPath(); ctx.arc(width/2, 35, 8, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = '#000000';
+        ctx.beginPath(); ctx.arc(width/2, 33, 3, 0, Math.PI*2); ctx.fill();
+        ctx.restore();
+    }
+
+    function drawSpikes(ctx, x, y, width, height) {
+        ctx.fillStyle = '#f43f5e';
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = '#f43f5e';
+        ctx.beginPath();
+        ctx.moveTo(x, y + height);
+        ctx.lineTo(x + width / 2, y);
+        ctx.lineTo(x + width, y + height);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.3)';
+        ctx.beginPath();
+        ctx.moveTo(x + width/2, y + 5);
+        ctx.lineTo(x + width/2 + 3, y + height - 5);
+        ctx.lineTo(x + width/2 - 3, y + height - 5);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+    }
+
+    function handleAction() {
+        if (gameState === 'PLAYING') {
+            if (player.jumpCount < player.maxJumps) {
+                player.vy = JUMP_FORCE;
+                player.jumpCount++;
+                createJumpParticles();
+            }
+        }
+    }
+
+    window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space' || e.code === 'ArrowUp') {
+            e.preventDefault();
+            handleAction();
+        }
+    });
+
+    canvas.addEventListener('mousedown', (e) => handleAction());
+    canvas.addEventListener('touchstart', (e) => { e.preventDefault(); handleAction(); });
+
+    function createJumpParticles() {
+        for (let i = 0; i < 10; i++) {
+            particles.push({
+                x: player.x + player.width / 2,
+                y: player.y + player.height,
+                vx: (Math.random() - 0.5) * 5,
+                vy: (Math.random() - 0.5) * 2,
+                size: Math.random() * 6 + 2,
+                life: 1.0,
+                color: player.currentAnimal.color
+            });
+        }
+    }
+
+    function spawnObstacle() {
+        const type = Math.random() > 0.8 ? 'AIR' : 'GROUND';
+        const height = 45;
+        const width = 40;
+        let y = canvas.height - 60 - height;
+        if (type === 'AIR') y = canvas.height - 60 - height - 85;
+        obstacles.push({ x: canvas.width + 100, y: y, width: width, height: height });
+    }
+
+    function startGame() {
+        gameState = 'PLAYING';
+        score = 0;
+        gameSpeed = INITIAL_SPEED;
+        obstacles = [];
+        particles = [];
+        frameCount = 0;
+        player.y = canvas.height - player.height - 60;
+        player.vy = 0;
+        player.jumpCount = 0;
+        player.currentAnimal = animalTypes[Math.floor(Math.random() * animalTypes.length)];
+        scoreElement.innerText = '0';
+        startScreen.classList.add('hidden');
+        gameOverScreen.classList.add('hidden');
+        if (animationId) cancelAnimationFrame(animationId);
+        gameLoop();
+    }
+
+    function endGame() {
+        gameState = 'GAMEOVER';
+        finalScoreElement.innerText = score;
+        gameOverScreen.classList.remove('hidden');
+        if (score > highScore) {
+            highScore = score;
+            localStorage.setItem('animalRunnerHighScore', highScore);
+            highScoreElement.innerText = highScore;
+        }
+    }
+
+    function gameLoop() {
+        if (gameState !== 'PLAYING') return;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        frameCount++;
+
+        const groundY = canvas.height - 60;
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(0, groundY, canvas.width, 60);
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(0, groundY, canvas.width, 4);
+
+        player.vy += GRAVITY;
+        player.y += player.vy;
+        if (player.y > groundY - player.height) {
+            player.y = groundY - player.height;
+            player.vy = 0;
+            player.jumpCount = 0;
+        }
+
+        drawAnimal(ctx, player.x, player.y, player.width, player.height, player.currentAnimal);
+
+        // 調整障礙物生成速度以適應玩家跑速
+        const spawnRate = Math.max(30, 80 - Math.floor(gameSpeed * 3));
+        if (frameCount % spawnRate === 0) spawnObstacle();
+
+        for (let i = obstacles.length - 1; i >= 0; i--) {
+            const o = obstacles[i];
+            o.x -= gameSpeed;
+            const padding = 8;
+            if (player.x + padding < o.x + o.width - padding && 
+                player.x + player.width - padding > o.x + padding &&
+                player.y + padding < o.y + o.height - padding && 
+                player.y + player.height - padding > o.y + padding) {
+                endGame();
+            }
+            drawSpikes(ctx, o.x, o.y, o.width, o.height);
+            if (o.x + o.width < 0) {
+                obstacles.splice(i, 1);
+                score += 10;
+                scoreElement.innerText = score;
+                gameSpeed += SPEED_INCREMENT;
+            }
+        }
+
+        for (let i = particles.length - 1; i >= 0; i--) {
+            const p = particles[i];
+            p.x += p.vx; p.y += p.vy; p.life -= 0.03;
+            if (p.life <= 0) particles.splice(i, 1);
+            else {
+                ctx.globalAlpha = p.life; ctx.fillStyle = p.color;
+                ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+            }
+        }
+        ctx.globalAlpha = 1.0;
+        animationId = requestAnimationFrame(gameLoop);
+    }
+
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(0, canvas.height - 60, canvas.width, 60);
+</script>
+</body>
+</html>
